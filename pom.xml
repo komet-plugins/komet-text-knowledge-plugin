@@ -71,7 +71,7 @@
         <!-- The stamped document whose stored sentences are read (IKE-Network/ike-issues#1372). -->
         <komet-stamped-document-plugin.version>1-SNAPSHOT</komet-stamped-document-plugin.version>
         <!-- stamp-adoc-core (ike-issues#468); komet-desktop stages the same version into plugins/. -->
-        <stamp-adoc-core.version>1.3.0-SNAPSHOT</stamp-adoc-core.version>
+        <stamp-adoc-core.version>1.4.0-SNAPSHOT</stamp-adoc-core.version>
         <!-- The data the integration tests load. -->
         <ike-starter-set.version>1-SNAPSHOT</ike-starter-set.version>
         <test.excludedGroups>external</test.excludedGroups>

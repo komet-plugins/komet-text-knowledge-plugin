@@ -239,7 +239,8 @@ class StoredSentencesIT {
     void theRunnerWritesAMatchTableAndARerunKeepsWhatWasJudged() throws Exception {
         // A second name in the note, so the run has a match left over once one is judged, whichever
         // name of the knowledge base is the longest.
-        Path dir = repository("tables", "The clinician asked about " + anotherRegularName().text() + ".");
+        String asked = "The clinician asked about " + anotherRegularName().text() + ".";
+        Path dir = repository("tables", asked);
         GitDocumentMaterializer.Result before = GitDocumentMaterializer.materialize(dir, dir.resolve(FILE));
         StoredSentences stored = StoredSentences.read(before.anchor(), FILE).orElseThrow();
         AnchoredRecognition expected = recognitionOfNamed(stored);
@@ -283,11 +284,14 @@ class StoredSentencesIT {
         assertTrue(words.contains(named.text()), words.toString());
         assertTrue(contexts.stream().noneMatch(text -> text.contains("not in the open store")), contexts.toString());
         // the words around the match come from its stored sentence, as many as the page's width lets stand: a long
-        // concept name beside the stage and judgment columns may leave room for none, and the cut is then marked
+        // concept name beside the stage and judgment columns may leave room for none, and the cut is then marked.
+        // The note has two sentences with a name in each, and a name of several words can have a shorter name
+        // within it that is matched too, so a match's sentence is either of the two.
         String sentence = "The patient reports " + named.text() + " today.";
         assertFalse(contexts.isEmpty(), "the sentence was found in the store");
         for (String context : contexts) {
-            assertTrue(sentence.contains(context.replace(network.ike.komet.text.concordance.InContext.ELLIPSIS, "").strip()), context);
+            String around = context.replace(network.ike.komet.text.concordance.InContext.ELLIPSIS, "").strip();
+            assertTrue(sentence.contains(around) || asked.contains(around), context);
         }
 
         List<String> lines = new ArrayList<>(Files.readAllLines(dir.resolve(FILE)));

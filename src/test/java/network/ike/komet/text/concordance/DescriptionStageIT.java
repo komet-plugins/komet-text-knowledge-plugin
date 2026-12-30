@@ -27,6 +27,9 @@ import network.ike.komet.text.recognize.Descriptions;
 import network.ike.komet.text.recognize.Reading;
 import network.ike.komet.text.recognize.Recognition;
 import network.ike.komet.text.recognize.Recognizer;
+import network.ike.komet.text.recognize.Stage;
+import network.ike.komet.text.recognize.StampCheck;
+import network.ike.komet.text.recognize.ViewCheck;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -45,9 +48,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The description stage against a store holding the IKE starter set: the descriptions it reads,
- * a sentence naming a starter-set concept recognized as that concept, the same reading twice, and
- * the headless run over a small collection.
+ * The description stage against a store holding the IKE starter set: the wordings it reads,
+ * under no view, a sentence naming a starter-set concept recognized as that concept under the
+ * default view, the same reading twice, and the headless run over a small collection.
+ * {@link TwoViewsIT} reads one set of maps under several views of a history written for it.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DescriptionStageIT {
@@ -55,6 +59,7 @@ class DescriptionStageIT {
     private static final File PB_STARTER_DATA = new File("target/data/ike-starter-set-reasoned-pb.zip");
 
     private ViewCalculator view;
+    private ViewCheck check;
     private List<Description> descriptions;
 
     @TempDir
@@ -68,7 +73,8 @@ class DescriptionStageIT {
         long count = new LoadEntitiesFromProtobufFile(PB_STARTER_DATA).compute().getTotalCount();
         assertTrue(count > 0, "the starter set loads");
         view = Calculators.View.Default();
-        descriptions = Descriptions.read(view);
+        check = new StampCheck(view.stampCoordinate());
+        descriptions = Descriptions.read();
     }
 
     @AfterAll
@@ -87,12 +93,13 @@ class DescriptionStageIT {
     void recognizesAStarterSetConceptInASentence() {
         Description named = longestRegularName();
         String sentence = "The note records " + named.text() + " today.";
-        try (Recognizer recognizer = new Recognizer(DescriptionMaps.build(descriptions))) {
+        try (Recognizer recognizer = new Recognizer(DescriptionMaps.build(descriptions), check)) {
             Reading reading = recognizer.read(sentence);
             Optional<Recognition> found = reading.recognitions().stream()
                     .filter(r -> r.words().equalsIgnoreCase(named.text()))
                     .findFirst();
             assertTrue(found.isPresent(), "the words of " + named.text() + " are recognized in: " + reading);
+            assertEquals(Stage.DESCRIPTION, found.get().stage(), "a name current under the view");
             assertTrue(found.get().candidates().stream().map(Candidate::conceptNid).toList().contains(named.conceptNid()));
             assertEquals(reading, recognizer.read(sentence), "the same text gives the same reading");
         }
@@ -130,10 +137,19 @@ class DescriptionStageIT {
         assertTrue(report.notRead().isEmpty());
     }
 
-    /** The regular name with the most words, so the test names a concept by more than one word. */
+
+    /** Whether a wording is its description's wording under the view, the description and its concept active. */
+    private boolean current(Description wording) {
+        List<ViewCheck.Checked> answers = check.check(wording.descriptionNid());
+        return answers.size() == 1 && answers.getFirst().active() && answers.getFirst().conceptActive()
+                && answers.getFirst().name().filter(wording::equals).isPresent();
+    }
+
+    /** The regular name with the most words that is current under the view, so the test names a concept by more than one word. */
     private Description longestRegularName() {
         return descriptions.stream()
                 .filter(d -> d.kind() == DescriptionKind.REGULAR_NAME && !d.caseSignificant())
+                .filter(this::current)
                 .filter(d -> d.text().chars().allMatch(c -> Character.isLetter(c) || c == ' '))
                 .max(Comparator.comparingInt((Description d) -> d.text().split(" ").length)
                         .thenComparing(Description::text))

@@ -193,6 +193,13 @@
             <artifactId>executor-provider</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- The store writer, with which TwoViewsIT writes a small history of names under chosen
+             STAMPs into the memory-only store, as an importer writes a release. -->
+        <dependency>
+            <groupId>dev.ikm.tinkar</groupId>
+            <artifactId>importer-api</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>dev.ikm.tinkar</groupId>
             <artifactId>test-logging</artifactId>

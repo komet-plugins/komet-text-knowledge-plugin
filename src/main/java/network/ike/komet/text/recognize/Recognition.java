@@ -26,7 +26,8 @@ import java.util.Objects;
  * @param start      the offset of the first character of the words
  * @param end        the offset just past the last character of the words
  * @param words      the words as they appear in the text
- * @param candidates the concepts the words may name, in rank order; never empty
+ * @param candidates the concepts the words may name, in rank order; never empty, and all
+ *                   proposed by one stage
  */
 public record Recognition(int start, int end, String words, List<Candidate> candidates) {
 
@@ -34,7 +35,8 @@ public record Recognition(int start, int end, String words, List<Candidate> cand
      * Validates the recognition and copies its candidates.
      *
      * @throws NullPointerException     if {@code words} or {@code candidates} is null
-     * @throws IllegalArgumentException if the offsets are out of order or there is no candidate
+     * @throws IllegalArgumentException if the offsets are out of order, there is no candidate, or
+     *                                  the candidates are of more than one stage
      */
     public Recognition {
         Objects.requireNonNull(words, "words");
@@ -45,6 +47,20 @@ public record Recognition(int start, int end, String words, List<Candidate> cand
         if (candidates.isEmpty()) {
             throw new IllegalArgumentException("a recognition needs at least one candidate");
         }
+        for (Candidate candidate : candidates) {
+            if (candidate.stage() != candidates.getFirst().stage()) {
+                throw new IllegalArgumentException("the candidates of a recognition are of one stage");
+            }
+        }
+    }
+
+    /**
+     * The stage that proposed the candidates.
+     *
+     * @return the stage
+     */
+    public Stage stage() {
+        return candidates.getFirst().stage();
     }
 
     /**

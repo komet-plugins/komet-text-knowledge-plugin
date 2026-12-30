@@ -28,8 +28,23 @@ import java.util.Locale;
  * {@code dev-conceptification-match-provenance}).</p>
  */
 public enum Stage {
-    /** An exact match of a description's words, case folded unless the description's case is significant. */
-    DESCRIPTION(1);
+
+    /**
+     * An exact match of the words of a name that is current under the view the text is read
+     * under, case folded unless the name's case is significant. Since version 2 the name's concept
+     * must be active under the view as well as its description, and a name that is not current is
+     * a candidate of {@link #RETIRED_NAME} and no longer of this stage.
+     */
+    DESCRIPTION(2),
+
+    /**
+     * An exact match of the words of a name that is within the view the text is read under and
+     * not current under it: a retired description, an earlier wording of a description, or a name
+     * of a retired concept ({@link Standing}). It is a stage of its own, so its candidates are
+     * counted apart from current names (KEC, 2026-12-30). It offers a name only at words that
+     * match no current name, and only where it covers a word no current name covers.
+     */
+    RETIRED_NAME(1);
 
     private final int version;
 
@@ -49,10 +64,11 @@ public enum Stage {
     /**
      * The stage's name as a match table writes it.
      *
-     * @return the name in lower case, {@code description}
+     * @return the name in lower case, its words joined by hyphens: {@code description},
+     *         {@code retired-name}
      */
     public String word() {
-        return name().toLowerCase(Locale.ROOT);
+        return name().toLowerCase(Locale.ROOT).replace('_', '-');
     }
 
     /**

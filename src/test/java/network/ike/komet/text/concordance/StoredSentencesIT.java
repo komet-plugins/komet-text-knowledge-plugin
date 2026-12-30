@@ -40,6 +40,8 @@ import network.ike.komet.text.recognize.DescriptionMaps;
 import network.ike.komet.text.recognize.Descriptions;
 import network.ike.komet.text.recognize.Recognition;
 import network.ike.komet.text.recognize.Recognizer;
+import network.ike.komet.text.recognize.StampCheck;
+import network.ike.komet.text.recognize.ViewCheck;
 import network.ike.komet.text.ui.MatchesBlockKind;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -50,6 +52,8 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -91,6 +95,7 @@ class StoredSentencesIT {
             """;
 
     private List<Description> descriptions;
+    private ViewCheck check;
     private Description named;
 
     @TempDir
@@ -102,7 +107,8 @@ class StoredSentencesIT {
         PrimitiveData.selectControllerByName("Load Memory-Only 64-bit Store");
         PrimitiveData.start();
         assertTrue(new LoadEntitiesFromProtobufFile(PB_STARTER_DATA).compute().getTotalCount() > 0);
-        descriptions = Descriptions.read(Calculators.View.Default());
+        descriptions = Descriptions.read();
+        check = new StampCheck(Calculators.View.Default().stampCoordinate());
         named = longestRegularName();
     }
 
@@ -150,7 +156,7 @@ class StoredSentencesIT {
         assertTrue(texts.stream().noneMatch(text -> text.contains("indexterm") || text.contains("((")), texts.toString());
 
         List<AnchoredRecognition> recognized;
-        try (Recognizer recognizer = new Recognizer(DescriptionMaps.build(descriptions))) {
+        try (Recognizer recognizer = new Recognizer(DescriptionMaps.build(descriptions), check)) {
             recognized = stored.recognize(recognizer).stream()
                     .filter(r -> r.recognition().words().equals(named.text()))
                     .toList();
@@ -257,7 +263,9 @@ class StoredSentencesIT {
         MatchTable table = written.getFirst().table();
         assertEquals(first.recognitions(), table.rows().size());
         assertTrue(table.run().development());
-        assertEquals("description 1", table.run().stages());
+        assertEquals("description 2, retired-name 1", table.run().stages());
+        assertTrue(table.run().position().contains("; modules all; "),
+                "the run names the view its matches were checked for: " + table.run().position());
         assertEquals("ike-starter-set reasoned", table.run().data());
         assertTrue(table.run().splitter().startsWith("stamp-adoc-core 1."), table.run().splitter());
         assertTrue(table.run().descriptions().startsWith(DescriptionFingerprint.PREFIX), table.run().descriptions());
@@ -328,7 +336,7 @@ class StoredSentencesIT {
 
     /** The recognition of the named concept's words, read from the stored sentences. */
     private AnchoredRecognition recognitionOfNamed(StoredSentences stored) {
-        try (Recognizer recognizer = new Recognizer(DescriptionMaps.build(descriptions))) {
+        try (Recognizer recognizer = new Recognizer(DescriptionMaps.build(descriptions), check)) {
             List<AnchoredRecognition> recognized = stored.recognize(recognizer);
             return recognized.stream()
                     .filter(r -> r.recognition().words().equals(named.text()))
@@ -347,7 +355,13 @@ class StoredSentencesIT {
         return repositoryWith(name, NOTE.formatted(name, firstParagraph, named.text()));
     }
 
-    /** A new repository whose one commit writes the note's text. */
+    /**
+     * A new repository whose one commit writes the note's text. The commit is dated a day ago: a
+     * commit's time is kept to the second, and when a test's second commit falls in the same second
+     * as its first, the store does not show what the second one changed, so a test of that change
+     * passes without testing it. A match table that was read as prose passed this way on a fast
+     * machine and failed on a slower one.
+     */
     private Path repositoryWith(String name, String text) throws Exception {
         Path dir = Files.createDirectories(root.resolve(name));
         git(dir, "init", "-q", "-b", "main");
@@ -356,26 +370,34 @@ class StoredSentencesIT {
         git(dir, "config", "commit.gpgsign", "false");
         Files.writeString(dir.resolve(FILE), text);
         git(dir, "add", FILE);
-        git(dir, "commit", "-q", "-m", "Write the visit note");
+        String aDayAgo = Instant.now().minus(1, ChronoUnit.DAYS).truncatedTo(ChronoUnit.SECONDS).toString();
+        git(dir, Map.of("GIT_AUTHOR_DATE", aDayAgo, "GIT_COMMITTER_DATE", aDayAgo),
+                "commit", "-q", "-m", "Write the visit note");
         return dir;
     }
 
     private static void git(Path dir, String... args) throws Exception {
+        git(dir, Map.of(), args);
+    }
+
+    private static void git(Path dir, Map<String, String> environment, String... args) throws Exception {
         List<String> command = new ArrayList<>(List.of("git"));
         command.addAll(List.of(args));
-        Process process = new ProcessBuilder(command).directory(dir.toFile()).redirectErrorStream(true).start();
+        ProcessBuilder builder = new ProcessBuilder(command).directory(dir.toFile()).redirectErrorStream(true);
+        builder.environment().putAll(environment);
+        Process process = builder.start();
         String out = new String(process.getInputStream().readAllBytes());
         if (process.waitFor() != 0) {
             throw new IllegalStateException("git " + String.join(" ", args) + " failed: " + out);
         }
     }
 
-    /** The regular name with the most words, so the test names a concept by more than one word. */
     /** A regular name of another concept that shares no word with the longest one, so the two are found apart. */
     private Description anotherRegularName() {
         Set<String> itsWords = new HashSet<>(Arrays.asList(named.text().toLowerCase(Locale.ROOT).split(" ")));
         return descriptions.stream()
                 .filter(d -> d.kind() == DescriptionKind.REGULAR_NAME && !d.caseSignificant())
+                .filter(this::current)
                 .filter(d -> d.conceptNid() != named.conceptNid())
                 .filter(d -> d.text().chars().allMatch(c -> Character.isLetter(c) || c == ' '))
                 .filter(d -> Arrays.stream(d.text().toLowerCase(Locale.ROOT).split(" ")).noneMatch(itsWords::contains))
@@ -384,9 +406,19 @@ class StoredSentencesIT {
                 .orElseThrow();
     }
 
+
+    /** Whether a wording is its description's wording under the view, the description and its concept active. */
+    private boolean current(Description wording) {
+        List<ViewCheck.Checked> answers = check.check(wording.descriptionNid());
+        return answers.size() == 1 && answers.getFirst().active() && answers.getFirst().conceptActive()
+                && answers.getFirst().name().filter(wording::equals).isPresent();
+    }
+
+    /** The regular name with the most words, so the test names a concept by more than one word. */
     private Description longestRegularName() {
         return descriptions.stream()
                 .filter(d -> d.kind() == DescriptionKind.REGULAR_NAME && !d.caseSignificant())
+                .filter(this::current)
                 .filter(d -> d.text().chars().allMatch(c -> Character.isLetter(c) || c == ' '))
                 .max(Comparator.comparingInt((Description d) -> d.text().split(" ").length)
                         .thenComparing(Description::text))

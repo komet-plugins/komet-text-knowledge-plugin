@@ -39,7 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MatchTablesTest {
 
     static final RunIdentity FIRST = new RunIdentity(Instant.parse("2026-11-14T22:10:00.123Z"),
-            "checkpoint/main-20261113-151714", RunIdentity.stages(List.of(Stage.DESCRIPTION)),
+            "checkpoint/main-20261113-151714", "description 1",
             "stamp-adoc-core 1.3.0-SNAPSHOT", "ike-starter-set 1-SNAPSHOT, \"snomed\" stated",
             "Latest on Development path", "sha256:00ff");
     static final RunIdentity SECOND = new RunIdentity(Instant.parse("2026-11-15T08:00:00Z"),
@@ -57,6 +57,26 @@ class MatchTablesTest {
         assertFalse(FIRST.development());
         assertThrows(IllegalArgumentException.class, () -> RunIdentity.parse("[source,java]"));
         assertThrows(IllegalArgumentException.class, () -> RunIdentity.parse("[matches,matcher=x,stages=y,descriptions=z]"));
+    }
+
+    @Test
+    void aValueWithSquareBracketsDoesNotEndTheAttributeLine() {
+        // A reader of the document takes a line for an attribute line only when no square bracket
+        // stands inside it, and reads a table whose line is not one as prose.
+        RunIdentity run = new RunIdentity(Instant.parse("2026-12-30T19:00:00Z"), RunIdentity.DEVELOPMENT,
+                "description 2, retired-name 1", "", "ike-starter-set [reasoned]",
+                "Latest on Development path; modules Research & development [draft]; statuses active, inactive",
+                "sha256:0200");
+        String line = run.attributeLine();
+        assertEquals(line.length() - 1, line.indexOf(']'), line);
+        assertEquals(0, line.lastIndexOf('['), line);
+        assertTrue(line.contains("modules Research &amp; development &#91;draft&#93;; statuses"), line);
+        assertEquals(run, RunIdentity.parse(line));
+
+        MatchTable table = new MatchTable(run, List.of(proposed(0, 7, "hepatic")));
+        List<MatchTables.Placed> found = MatchTables.find(table.lines());
+        assertEquals(1, found.size());
+        assertEquals(table, found.getFirst().table());
     }
 
     @Test

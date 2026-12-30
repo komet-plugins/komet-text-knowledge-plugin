@@ -26,8 +26,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The description stage on descriptions written for the test, with no store: longest match,
- * shared words, case significance, semantic tags, offsets and determinism.
+ * The description stage on descriptions written for the test, with no store, under a view in
+ * which every one of them is current: longest match, shared words, case significance, semantic
+ * tags, offsets and determinism. {@link RetiredNameTest} reads under views in which some are not.
  */
 class RecognizerTest {
 
@@ -49,26 +50,27 @@ class RecognizerTest {
 
     private static List<Description> descriptions() {
         return List.of(
-                new Description(CHEST_PAIN, "Chest pain", DescriptionKind.REGULAR_NAME, false),
-                new Description(CHEST_PAIN, "Chest pain (finding)", DescriptionKind.FULLY_QUALIFIED_NAME, false),
-                new Description(CHEST_PAIN_ON_EXERTION, "Chest pain on exertion", DescriptionKind.REGULAR_NAME, false),
-                new Description(COMMON_COLD, "Cold", DescriptionKind.REGULAR_NAME, false),
-                new Description(COLD_SENSATION, "Cold", DescriptionKind.REGULAR_NAME, false),
-                new Description(AIDS, "AIDS", DescriptionKind.REGULAR_NAME, true),
-                new Description(HEPATIC_IMPAIRMENT, "Hepatic impairment", DescriptionKind.REGULAR_NAME, false),
-                new Description(PUPIL, "Pupil (body structure)", DescriptionKind.FULLY_QUALIFIED_NAME, false),
-                new Description(METFORMIN, "Metformin", DescriptionKind.REGULAR_NAME, false),
-                new Description(SET_AND, "and", DescriptionKind.REGULAR_NAME, false),
-                new Description(EL_AND, "AND", DescriptionKind.REGULAR_NAME, true),
-                new Description(MEASURE_WITHIN, "in", DescriptionKind.REGULAR_NAME, true),
-                new Description(PLUS_ONE, "+1", DescriptionKind.REGULAR_NAME, false),
-                new Description(ONE, "1", DescriptionKind.REGULAR_NAME, true),
-                new Description(GRADE_ONE, "Grade 1", DescriptionKind.REGULAR_NAME, false),
-                new Description(TEN_PERCENT, "10%", DescriptionKind.REGULAR_NAME, false));
+                new Description(1L, CHEST_PAIN, "Chest pain", DescriptionKind.REGULAR_NAME, false),
+                new Description(2L, CHEST_PAIN, "Chest pain (finding)", DescriptionKind.FULLY_QUALIFIED_NAME, false),
+                new Description(3L, CHEST_PAIN_ON_EXERTION, "Chest pain on exertion", DescriptionKind.REGULAR_NAME, false),
+                new Description(4L, COMMON_COLD, "Cold", DescriptionKind.REGULAR_NAME, false),
+                new Description(5L, COLD_SENSATION, "Cold", DescriptionKind.REGULAR_NAME, false),
+                new Description(6L, AIDS, "AIDS", DescriptionKind.REGULAR_NAME, true),
+                new Description(7L, HEPATIC_IMPAIRMENT, "Hepatic impairment", DescriptionKind.REGULAR_NAME, false),
+                new Description(8L, PUPIL, "Pupil (body structure)", DescriptionKind.FULLY_QUALIFIED_NAME, false),
+                new Description(9L, METFORMIN, "Metformin", DescriptionKind.REGULAR_NAME, false),
+                new Description(10L, SET_AND, "and", DescriptionKind.REGULAR_NAME, false),
+                new Description(11L, EL_AND, "AND", DescriptionKind.REGULAR_NAME, true),
+                new Description(12L, MEASURE_WITHIN, "in", DescriptionKind.REGULAR_NAME, true),
+                new Description(13L, PLUS_ONE, "+1", DescriptionKind.REGULAR_NAME, false),
+                new Description(14L, ONE, "1", DescriptionKind.REGULAR_NAME, true),
+                new Description(15L, GRADE_ONE, "Grade 1", DescriptionKind.REGULAR_NAME, false),
+                new Description(16L, TEN_PERCENT, "10%", DescriptionKind.REGULAR_NAME, false));
     }
 
     private static Reading read(String text) {
-        try (Recognizer recognizer = new Recognizer(DescriptionMaps.build(descriptions()))) {
+        try (Recognizer recognizer = new Recognizer(DescriptionMaps.build(descriptions()),
+                TestView.allCurrent(descriptions()))) {
             return recognizer.read(text);
         }
     }
@@ -118,7 +120,7 @@ class RecognizerTest {
     @Test
     void aFullyQualifiedNameMatchesWithoutItsSemanticTag() {
         assertEquals(List.of(PUPIL), concepts(read("The left pupil is round.").recognitions().getFirst()));
-        assertEquals("Pupil", new Description(PUPIL, "Pupil (body structure)", DescriptionKind.FULLY_QUALIFIED_NAME,
+        assertEquals("Pupil", new Description(8L, PUPIL, "Pupil (body structure)", DescriptionKind.FULLY_QUALIFIED_NAME,
                 false).matchText());
         assertEquals("Pupil", Description.withoutSemanticTag("Pupil"));
     }
@@ -142,7 +144,7 @@ class RecognizerTest {
         Reading expected = read(text);
         List<Description> shuffled = new ArrayList<>(descriptions());
         Collections.shuffle(shuffled, new Random(1372L));
-        try (Recognizer recognizer = new Recognizer(DescriptionMaps.build(shuffled))) {
+        try (Recognizer recognizer = new Recognizer(DescriptionMaps.build(shuffled), TestView.allCurrent(shuffled))) {
             assertEquals(expected, recognizer.read(text));
             assertEquals(expected, recognizer.read(text));
         }
@@ -168,6 +170,19 @@ class RecognizerTest {
         Recognition recognition = read("A grade 1 tumor.").recognitions().getFirst();
         assertEquals("grade 1", recognition.words());
         assertEquals(List.of(GRADE_ONE), concepts(recognition));
+    }
+
+    @Test
+    void everyCandidateOfACurrentNameIsOfTheDescriptionStage() {
+        Reading reading = read("Cold, chest pain on exertion and AIDS; hepatic impairment noted.");
+        assertEquals(4, reading.recognitions().size());
+        for (Recognition recognition : reading.recognitions()) {
+            assertEquals(Stage.DESCRIPTION, recognition.stage());
+            for (Candidate candidate : recognition.candidates()) {
+                assertEquals(Standing.CURRENT, candidate.standing());
+            }
+        }
+        assertTrue(reading.hasReference());
     }
 
     @Test

@@ -23,9 +23,11 @@ import dev.ikm.tinkar.common.id.PublicIds;
 import dev.ikm.tinkar.common.service.PrimitiveData;
 import dev.ikm.tinkar.coordinate.Calculators;
 import dev.ikm.tinkar.coordinate.navigation.calculator.NavigationCalculator;
+import dev.ikm.tinkar.coordinate.stamp.StampCoordinate;
 import dev.ikm.tinkar.coordinate.view.calculator.ViewCalculator;
 import dev.ikm.tinkar.entity.load.LoadEntitiesFromProtobufFile;
 import dev.ikm.tinkar.terms.KernelConcept;
+import dev.ikm.tinkar.terms.State;
 import network.ike.komet.document.GitDocumentMaterializer;
 import network.ike.komet.text.matches.DescriptionFingerprint;
 import network.ike.komet.text.matches.MatchRow;
@@ -41,6 +43,7 @@ import network.ike.komet.text.recognize.Reading;
 import network.ike.komet.text.recognize.Recognition;
 import network.ike.komet.text.recognize.Recognizer;
 import network.ike.komet.text.recognize.Stage;
+import network.ike.komet.text.recognize.StampCheck;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -83,7 +86,8 @@ import java.util.stream.Stream;
  * absent; {@code --out <folder>} receives {@code concordance.adoc}, {@code recognitions.tsv},
  * {@code left-out.tsv}, the descriptions left out of the maps with the reason for each, and
  * {@code not-read.tsv}, the files of a repository not read with the reason for each;
- * {@code --domain <uuid>} limits the maps to that concept and its descendants;
+ * {@code --domain <uuid>} offers only that concept and its descendants under the view, a limit
+ * the view's check applies to each match, the maps being the same whatever the view;
  * {@code --navigation stated} reports the parts of the hierarchy by stated rather than inferred
  * parents, for a knowledge base that has not been classified; with {@code --repository},
  * {@code --tables <matcher>} writes each document's match table into its file in the working tree,
@@ -272,8 +276,13 @@ public final class ConcordanceRun {
      * document of a repository is materialized, so the documents' own entities never name concepts
      * in them.
      *
-     * @param view      the view the descriptions and the hierarchy are read under
-     * @param concepts  which concepts' descriptions go in the maps
+     * <p>The maps are built from every wording of every description in the store, under no view,
+     * and each match is then checked for {@code view} by the STAMP calculator. A collection is
+     * measured under another view by another call over the same store; nothing built for one
+     * view is wrong for another.</p>
+     *
+     * @param view      the view each match is checked for and the hierarchy is read under
+     * @param concepts  which concepts are offered, a limit the view's check applies
      * @param hierarchy which parents the report's parts of the hierarchy are read from
      * @param source    where the documents come from and how they are read
      * @param out       the folder the report and the tables are written to
@@ -282,18 +291,20 @@ public final class ConcordanceRun {
      */
     public static Concordance.Report measure(ViewCalculator view, LongPredicate concepts, Hierarchy hierarchy,
                                              Source source, Path out) throws IOException {
-        List<Description> descriptions = Descriptions.read(view, concepts, KernelConcept.LANGUAGE.nid());
+        List<Description> descriptions = Descriptions.read();
         DescriptionMaps maps = DescriptionMaps.build(descriptions);
-        LOG.info("{} descriptions read; maps: {}", descriptions.size(), maps.statistics());
+        LOG.info("{} wordings read, of every version of every description; maps: {}", descriptions.size(),
+                maps.statistics());
         Concordance concordance = new Concordance(new Branches(navigation(view, hierarchy),
                 view::getPreferredDescriptionTextWithFallbackOrNid));
         Files.createDirectories(out);
         writeLeftOut(view, maps, out);
         long readNanos = 0L;
-        try (Recognizer recognizer = new Recognizer(maps);
+        try (Recognizer recognizer = new Recognizer(maps,
+                new StampCheck(view.stampCoordinate(), concepts, KernelConcept.LANGUAGE.nid()));
              BufferedWriter table = Files.newBufferedWriter(out.resolve(RECOGNITIONS_TABLE));
              BufferedWriter notReadTable = Files.newBufferedWriter(out.resolve(NOT_READ_TABLE))) {
-            table.write("document\tsentence\tsection\tstart\tend\twords\tcandidates\tanchor\n");
+            table.write("document\tsentence\tsection\tstart\tend\twords\tstage\tcandidates\tanchor\n");
             notReadTable.write("file\twhy\n");
             switch (source) {
                 case Source.Folder folder -> {
@@ -356,7 +367,9 @@ public final class ConcordanceRun {
     }
 
     /**
-     * Which concepts' descriptions go in the maps: every concept, or a concept and its descendants.
+     * Which concepts are offered: every concept, or a concept and its descendants. The descendants
+     * are one view's answer, so the limit is applied by that view's check of each match and never
+     * while the maps are built.
      *
      * @param view   the view whose navigation gives the descendants
      * @param domain the UUID of the domain's concept, if any
@@ -420,8 +433,40 @@ public final class ConcordanceRun {
     /** What a run that writes match tables was made by and against. */
     private static RunIdentity identity(ViewCalculator view, DescriptionMaps maps, Tables tables) {
         String fingerprint = DescriptionFingerprint.of(maps.included(), PrimitiveData::publicId);
-        return new RunIdentity(Instant.now(), tables.matcher(), RunIdentity.stages(EnumSet.of(Stage.DESCRIPTION)),
-                splitter(), tables.data(), view.stampCoordinate().stampPosition().toUserString(), fingerprint);
+        return new RunIdentity(Instant.now(), tables.matcher(), RunIdentity.stages(EnumSet.allOf(Stage.class)),
+                splitter(), tables.data(), coordinate(view.stampCoordinate()), fingerprint);
+    }
+
+    /**
+     * The view a run's matches were checked for, on one line: its position, its modules and the
+     * statuses it shows, as {@code Latest on Development path; modules all; statuses active, inactive}.
+     * The maps are the same for every view, so two runs over one knowledge base differ in their
+     * rows by this alone.
+     */
+    static String coordinate(StampCoordinate view) {
+        StringBuilder line = new StringBuilder(view.stampPosition().toUserString());
+        line.append("; modules ");
+        line.append(view.moduleNids().isEmpty() ? "all" : names(view.moduleNids().toArray()));
+        if (!view.excludedModuleNids().isEmpty()) {
+            line.append(" except ").append(names(view.excludedModuleNids().toArray()));
+        }
+        List<String> statuses = new ArrayList<>();
+        for (State status : view.allowedStates()) {
+            statuses.add(status.name().toLowerCase(Locale.ROOT));
+        }
+        statuses.sort(null);
+        line.append("; statuses ").append(String.join(", ", statuses));
+        return line.toString().replaceAll("\\s+", " ").strip();
+    }
+
+    /** The modules' names, in the order of the names, so one set of modules is always written one way. */
+    private static String names(long[] nids) {
+        List<String> names = new ArrayList<>(nids.length);
+        for (long nid : nids) {
+            names.add(PrimitiveData.text(nid));
+        }
+        names.sort(null);
+        return String.join(", ", names);
     }
 
     /**
@@ -457,7 +502,7 @@ public final class ConcordanceRun {
                 candidates.add(konceptRef(view, candidate.conceptNid()));
             }
             rows.add(MatchRow.proposed(place.sentence(), place.from(), place.to(), recognition.words(), candidates,
-                    recognition.candidates().getFirst().stage(), OptionalDouble.empty()));
+                    recognition.stage(), OptionalDouble.empty()));
         }
         List<String> lines = Files.readAllLines(file);
         List<String> rewritten = MatchTables.rerun(lines, new MatchTable(identity, rows));
@@ -478,11 +523,12 @@ public final class ConcordanceRun {
         List<String> candidates = new ArrayList<>();
         for (Candidate candidate : recognition.candidates()) {
             candidates.add(view.getPreferredDescriptionTextWithFallbackOrNid(candidate.conceptNid())
-                    + " [" + candidate.conceptNid() + "]");
+                    + " [" + candidate.conceptNid() + "]"
+                    + (candidate.stage() == Stage.RETIRED_NAME ? " (" + candidate.standing().words() + ")" : ""));
         }
         return String.join("\t", sentence.document(), Integer.toString(sentence.index()), clean(sentence.section()),
                 Integer.toString(recognition.start()), Integer.toString(recognition.end()), clean(recognition.words()),
-                clean(String.join("; ", candidates)), clean(anchor)) + "\n";
+                recognition.stage().word(), clean(String.join("; ", candidates)), clean(anchor)) + "\n";
     }
 
     private static String clean(String text) {

@@ -20,6 +20,7 @@ import network.ike.komet.text.recognize.DescriptionMaps;
 import network.ike.komet.text.recognize.Reading;
 import network.ike.komet.text.recognize.Recognition;
 import network.ike.komet.text.recognize.Stage;
+import network.ike.komet.text.recognize.Standing;
 import org.apache.lucene.analysis.CharArraySet;
 import org.apache.lucene.analysis.en.EnglishAnalyzer;
 
@@ -41,6 +42,12 @@ import java.util.function.LongFunction;
  * references come from, and the gap list, the runs of words no description covers, ranked by how
  * often each occurs.
  *
+ * <p>A recognition of the stage {@link Stage#RETIRED_NAME}, words that match only a name that is
+ * not current under the view, is counted apart: among the recognitions by stage, and by how its
+ * name stands under the view. It gives its sentence no reference, has no part of the hierarchy,
+ * and leaves its words in the gap list, so the coverage, the parts of the hierarchy and the gap
+ * list say what they said before the maps took every wording.
+ *
  * <p>Precision and recall need judgments, which this stage does not yet have; the report gives
  * the counts they will be computed from.
  */
@@ -52,6 +59,7 @@ public final class Concordance {
     private final Set<String> documents = new LinkedHashSet<>();
     private final Map<NotRead, Integer> notRead = new EnumMap<>(NotRead.class);
     private final Map<Stage, Integer> byStage = new EnumMap<>(Stage.class);
+    private final Map<Standing, Integer> notCurrent = new EnumMap<>(Standing.class);
     private final Map<String, Integer> byBranch = new HashMap<>();
     private final Map<String, Integer> gaps = new HashMap<>();
     private int sentences;
@@ -74,17 +82,21 @@ public final class Concordance {
      * @param documents              documents read
      * @param notRead                files of a repository not read from the store, by why
      * @param sentences              sentences read
-     * @param sentencesWithReference sentences with at least one recognized reference
-     * @param recognitions           stretches of words that may name a concept
+     * @param sentencesWithReference sentences with at least one recognition of a current name
+     * @param recognitions           stretches of words that may name a concept, of every stage
      * @param ambiguous              recognitions with more than one candidate
-     * @param byStage                recognitions by the stage of their first candidate
-     * @param byBranch               recognitions by the part of the hierarchy of their first candidate, most first
-     * @param gapList                runs of words no description covers, most frequent first
+     * @param byStage                recognitions by their stage
+     * @param notCurrent             recognitions of the retired-name stage, by how the name of
+     *                               their first candidate stands under the view
+     * @param byBranch               recognitions of a current name by the part of the hierarchy
+     *                               of their first candidate, most first
+     * @param gapList                runs of words no current name covers, most frequent first
      * @param maps                   what building the description maps took and gave
      * @param readMillis             milliseconds spent reading the sentences
      */
     public record Report(int documents, Map<NotRead, Integer> notRead, int sentences, int sentencesWithReference,
-                         int recognitions, int ambiguous, Map<Stage, Integer> byStage, List<Count> byBranch,
+                         int recognitions, int ambiguous, Map<Stage, Integer> byStage,
+                         Map<Standing, Integer> notCurrent, List<Count> byBranch,
                          List<Count> gapList, DescriptionMaps.Statistics maps, long readMillis) {
 
         /**
@@ -93,6 +105,7 @@ public final class Concordance {
         public Report {
             notRead = Map.copyOf(notRead);
             byStage = Map.copyOf(byStage);
+            notCurrent = Map.copyOf(notCurrent);
             byBranch = List.copyOf(byBranch);
             gapList = List.copyOf(gapList);
         }
@@ -144,7 +157,11 @@ public final class Concordance {
             }
             Candidate first = recognition.candidates().getFirst();
             byStage.merge(first.stage(), 1, Integer::sum);
-            byBranch.merge(branchOf.apply(first.conceptNid()), 1, Integer::sum);
+            if (first.stage() == Stage.RETIRED_NAME) {
+                notCurrent.merge(first.standing(), 1, Integer::sum);
+            } else {
+                byBranch.merge(branchOf.apply(first.conceptNid()), 1, Integer::sum);
+            }
         }
         for (String gap : gapRuns(reading)) {
             gaps.merge(gap, 1, Integer::sum);
@@ -170,11 +187,11 @@ public final class Concordance {
      */
     public Report report(DescriptionMaps.Statistics maps, long readMillis, int gapLimit) {
         return new Report(documents.size(), notRead, sentences, sentencesWithReference, recognitions, ambiguous,
-                byStage, ranked(byBranch, Integer.MAX_VALUE), ranked(gaps, gapLimit), maps, readMillis);
+                byStage, notCurrent, ranked(byBranch, Integer.MAX_VALUE), ranked(gaps, gapLimit), maps, readMillis);
     }
 
     /**
-     * The runs of words in a reading that no recognition covers: consecutive uncovered words
+     * The runs of words in a reading that no current name covers: consecutive uncovered words
      * separated only by spaces or hyphens, broken at a stop word, a number, or any other character.
      *
      * @param reading the reading
@@ -225,9 +242,9 @@ public final class Concordance {
                 + String.format(Locale.ROOT, "%.1f", 100.0 * report.coverage()) + "%)");
         row(out, "Recognitions", Integer.toString(report.recognitions()));
         row(out, "Recognitions with more than one candidate", Integer.toString(report.ambiguous()));
-        row(out, "Descriptions in the maps (folded, case significant)", report.maps().folded() + ", "
-                + report.maps().caseSignificant());
-        row(out, "Descriptions left out (only function words, only numbers, nothing to match)",
+        row(out, "Wordings in the maps, of every version of every description (folded, case significant)",
+                report.maps().folded() + ", " + report.maps().caseSignificant());
+        row(out, "Wordings left out (only function words, only numbers, nothing to match)",
                 report.maps().functionWords() + ", " + report.maps().numbers() + ", " + report.maps().skipped());
         row(out, "Time to build the maps", report.maps().buildMillis() + " ms");
         row(out, "Memory held by the maps", String.format(Locale.ROOT, "%.1f MiB", report.maps().ramBytes() / 1048576.0));
@@ -236,11 +253,21 @@ public final class Concordance {
         for (Stage stage : Stage.values()) {
             row(out, stage.name(), Integer.toString(report.byStage().getOrDefault(stage, 0)));
         }
-        out.append("|===\n\n== By part of the hierarchy\n\n[cols=\"3,1\"]\n|===\n");
+        out.append("|===\n\n== Names not current under the view\n\n"
+                + "Recognitions of the stage RETIRED_NAME, by how the name stands under the view. "
+                + "They are leads and not references: they count toward no sentence's coverage "
+                + "and leave their words in the gap list.\n\n[cols=\"3,1\"]\n|===\n");
+        for (Standing standing : Standing.values()) {
+            if (standing != Standing.CURRENT) {
+                row(out, standing.words(), Integer.toString(report.notCurrent().getOrDefault(standing, 0)));
+            }
+        }
+        out.append("|===\n\n== By part of the hierarchy\n\n"
+                + "Recognitions of a current name.\n\n[cols=\"3,1\"]\n|===\n");
         for (Count count : report.byBranch()) {
             row(out, count.label(), Integer.toString(count.count()));
         }
-        out.append("|===\n\n== Gap list\n\nRuns of words no description covers, most frequent first.\n\n[cols=\"3,1\"]\n|===\n");
+        out.append("|===\n\n== Gap list\n\nRuns of words no current name covers, most frequent first.\n\n[cols=\"3,1\"]\n|===\n");
         for (Count count : report.gapList()) {
             row(out, count.label(), Integer.toString(count.count()));
         }

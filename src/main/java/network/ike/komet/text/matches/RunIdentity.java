@@ -31,18 +31,20 @@ import java.util.stream.Collectors;
  * What a run of conceptification was made by and against, as the attribute line of its match
  * table names it (ike-lab-documents topic {@code dev-conceptification-match-provenance}):
  * <pre>
- * [matches,run="2026-11-14T22:10:00Z",matcher="checkpoint/main-20261113-151714",stages="description 1",
+ * [matches,run="2026-11-14T22:10:00Z",matcher="checkpoint/main-20261113-151714",stages="description 2, retired-name 1",
  *  splitter="stamp-adoc-core 1.3.0-SNAPSHOT",data="…",position="…",descriptions="sha256:…"]
  * </pre>
  *
  * @param run          when the run was made, to the second
  * @param matcher      the matcher's released version, the workspace checkpoint it was built
  *                     from, or {@link #DEVELOPMENT} when neither names it
- * @param stages       each stage the run used with the version of its behavior, {@code description 1}
+ * @param stages       each stage the run used with the version of its behavior, {@code description 2}
  * @param splitter     the sentence splitter, which lies outside the working set, by its version
  * @param data         the data the knowledge base was loaded from, each by its name and version
- * @param position     the view's position the descriptions were read at
- * @param descriptions the fingerprint of the descriptions the matcher read
+ * @param position     the view each match was checked for: its position, its modules and the
+ *                     statuses it shows
+ * @param descriptions the fingerprint of the wordings the matcher read, which are those of every
+ *                     version of every description, whatever the view
  */
 public record RunIdentity(Instant run, String matcher, String stages, String splitter, String data,
                           String position, String descriptions) {
@@ -73,7 +75,7 @@ public record RunIdentity(Instant run, String matcher, String stages, String spl
      * The stages a run used, each with the version of its behavior.
      *
      * @param used the stages
-     * @return {@code description 1}, stages separated by commas
+     * @return {@code description 2, retired-name 1}, stages separated by commas
      */
     public static String stages(Collection<Stage> used) {
         return used.stream().map(stage -> stage.word() + " " + stage.version()).collect(Collectors.joining(", "));
@@ -90,16 +92,30 @@ public record RunIdentity(Instant run, String matcher, String stages, String spl
     }
 
     /**
-     * The attribute line of the run's match table.
+     * The attribute line of the run's match table. A value may contain anything, a module's name
+     * with brackets in it for one: a square bracket inside the line would end the line for a
+     * reader of the document, which then reads the table as prose, so brackets and the ampersand
+     * are written as character references, and {@link #parse(String)} reads them back.
      *
-     * @return {@code [matches,run="…",…]}
+     * @return {@code [matches,run="…",…]}, with no square bracket between its first and its last
      */
     public String attributeLine() {
         Map<String, String> attributes = attributes();
         StringBuilder line = new StringBuilder("[").append(MatchTable.STYLE);
         attributes.forEach((name, value) -> line.append(',').append(name).append("=\"")
-                .append(value.replace("\\", "\\\\").replace("\"", "\\\"")).append('"'));
+                .append(value.replace("\\", "\\\\").replace("\"", "\\\"")
+                        .replace("&", AMPERSAND).replace("[", OPENING_BRACKET).replace("]", CLOSING_BRACKET))
+                .append('"'));
         return line.append(']').toString();
+    }
+
+    private static final String AMPERSAND = "&amp;";
+    private static final String OPENING_BRACKET = "&#91;";
+    private static final String CLOSING_BRACKET = "&#93;";
+
+    /** A value as it was before its brackets and ampersands were written as character references. */
+    private static String plain(String value) {
+        return value.replace(OPENING_BRACKET, "[").replace(CLOSING_BRACKET, "]").replace(AMPERSAND, "&");
     }
 
     /**
@@ -146,7 +162,7 @@ public record RunIdentity(Instant run, String matcher, String stages, String spl
                     throw new IllegalArgumentException("not a match table's attribute line: " + line);
                 }
             } else if (name != null) {
-                attributes.put(name.toLowerCase(Locale.ROOT), value.toString());
+                attributes.put(name.toLowerCase(Locale.ROOT), plain(value.toString()));
             }
             field++;
             i++;

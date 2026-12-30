@@ -20,11 +20,17 @@ import java.util.Objects;
 
 /**
  * What the recognizer found in one text: the stretches that may name a concept, and the words no
- * recognition covers, which the concordance report gathers into its gap list.
+ * current name covers, which the concordance report gathers into its gap list.
+ *
+ * <p>A stretch that matches only a name that is not current under the view, a recognition of the
+ * stage {@link Stage#RETIRED_NAME}, is a lead and not a reference: the knowledge base does not
+ * name those words under the view. So such a recognition does not make its words covered, and
+ * does not by itself give the text a reference. What the description stage reports of a text is
+ * therefore the same whatever history the knowledge base contains.</p>
  *
  * @param text         the text that was read
  * @param recognitions the stretches that may name a concept, by start, the longest first at a start
- * @param uncovered    the words no recognition covers, in order, case folded
+ * @param uncovered    the words no recognition of a current name covers, in order, case folded
  */
 public record Reading(String text, List<Recognition> recognitions, List<Word> uncovered) {
 
@@ -50,11 +56,16 @@ public record Reading(String text, List<Recognition> recognitions, List<Word> un
     }
 
     /**
-     * Whether the text holds at least one recognition.
+     * Whether the text has at least one recognition of a name that is current under the view.
      *
-     * @return true when anything was recognized
+     * @return true when a current name was recognized
      */
     public boolean hasReference() {
-        return !recognitions.isEmpty();
+        for (Recognition recognition : recognitions) {
+            if (recognition.stage() != Stage.RETIRED_NAME) {
+                return true;
+            }
+        }
+        return false;
     }
 }
